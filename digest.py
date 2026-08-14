@@ -12,12 +12,14 @@
 
 所有密钥走环境变量（GitHub Secrets / 本地 .env）：
     FEISHU_WEBHOOK  飞书群机器人 webhook 地址（必填，否则仅打印不推送）
-    GITHUB_TOKEN    可选，提升 GitHub API 限额（60 -> 5000 次/小时）
-    LLM_API_KEY     可选，配置后用 LLM 生成摘要
+    GITHUB_TOKEN    可选，提升 GitHub 核心 API 限额（60 -> 5000 次/小时）；
+                    Search API 限额独立且更严（未认证 10 次/分钟，认证 30 次/分钟），已按此值强制限速
+    LLM_API_KEY     可选，配置后用 LLM 生成摘要 + 语义精筛
     LLM_BASE_URL    可选，OpenAI 兼容接口，默认智谱 glm
     LLM_MODEL       可选，默认 glm-4.7-flash
     DIGEST_TOP_N    可选，每日条数，默认 5
     LOOKBACK_DAYS   可选，回看最近几天，默认 1
+    SEEN_RETENTION_DAYS  可选，去重记录保留天数，默认 5（超过则从 seen.json 清理，允许重新推送）
 
 零重依赖：仅 requests。
 """
@@ -44,22 +46,78 @@ KEYWORDS_FILE = HERE / "digest_keywords.json"
 SEEN_FILE = HERE / "seen.json"
 
 # ---------- 配置（来自环境变量） ----------
-FEISHU_WEBHOOK = os.environ.get("FEISHU_WEBHOOK", "")
 FEISHU_SECRET = os.environ.get("FEISHU_SECRET", "")   # 飞书机器人签名校验密钥（建议开启）
+FEISHU_WEBHOOK = os.environ.get("FEISHU_WEBHOOK", "")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
-LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://lpai-llm.lixiang.com/inference/qwen/qwen3-next-80b-a3b-instruct/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "qwen__qwen3-next-80b-a3b-instruct")
+
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
+LLM_MODEL = os.environ.get("LLM_MODEL", "glm-4.7-flash")
 TOP_N = int(os.environ.get("DIGEST_TOP_N", "5"))
 LOOKBACK_DAYS = int(os.environ.get("LOOKBACK_DAYS", "1"))
+SEEN_RETENTION_DAYS = int(os.environ.get("SEEN_RETENTION_DAYS", "5"))  # 已推送记录保留天数，过期自动清理
 
 GH_HEADERS = {"Accept": "application/vnd.github+json"}
 if GITHUB_TOKEN:
     GH_HEADERS["Authorization"] = f"Bearer {GITHUB_TOKEN}"
 
+# GitHub Search API 限额远低于 core API：未认证 10 次/分钟，认证 30 次/分钟
+# （核心 API 的 60/5000 次/小时不适用于 /search/*），按此设置查询间隔，避免连续 70+ 次关键词查询触发限流
+GITHUB_SEARCH_INTERVAL = float(os.environ.get("GITHUB_SEARCH_INTERVAL", "2.2" if GITHUB_TOKEN else "6.2"))
+_last_gh_search_ts = [0.0]
+
+
+def _github_throttle():
+    """确保相邻两次 GitHub Search 请求间隔 >= GITHUB_SEARCH_INTERVAL 秒。"""
+    wait = GITHUB_SEARCH_INTERVAL - (time.time() - _last_gh_search_ts[0])
+    if wait > 0:
+        time.sleep(wait)
+    _last_gh_search_ts[0] = time.time()
+
 
 def log(*a):
     print("[digest]", *a, flush=True)
+
+
+# ---------- 网络请求：带退避重试 ----------
+def _http_get(url, params=None, headers=None, timeout=20, tries=2):
+    """GET 请求，失败/超时重试 tries 次（默认 2 次 = 1 次初始 + 1 次重试）。403 不重试，多为限额/鉴权。"""
+    last = None
+    for i in range(tries):
+        try:
+            r = requests.get(url, params=params, headers=headers, timeout=timeout)
+            if r.status_code == 403:
+                return r
+            r.raise_for_status()
+            return r
+        except Exception as e:
+            last = e
+            if i < tries - 1:
+                log("请求失败 %d/%d，%ds 后重试: %s" % (i + 1, tries - 1, 3 * (i + 1), url[:60]))
+                time.sleep(3 * (i + 1))
+    raise last
+
+
+def _parse_feed(url_or_text, timeout=20, tries=2):
+    """RSS / arXiv 的 feedparser 解析，网络失败时重试。"""
+    import feedparser
+    last = None
+    for i in range(tries):
+        try:
+            text = url_or_text
+            # feedparser.parse 的 timeout 参数在新旧版本不一致，统一先用 requests 拉取
+            if isinstance(text, str) and text.startswith(("http://", "https://")):
+                text = _http_get(text, timeout=timeout, tries=1).text
+            d = feedparser.parse(text)
+            if d.bozo and not d.entries:
+                raise ValueError(str(d.get("bozo_exception", "feed parse error")))
+            return d
+        except Exception as e:
+            last = e
+            if i < tries - 1:
+                log("feed 解析失败 %d/%d，%ds 后重试: %s" % (i + 1, tries - 1, 3 * (i + 1), str(url_or_text)[:60]))
+                time.sleep(3 * (i + 1))
+    raise last
 
 
 # ---------- 关键词 ----------
@@ -96,17 +154,38 @@ def parse_ts(s):
 
 
 # ---------- 采集：GitHub ----------
+class GitHubRateLimited(Exception):
+    """GitHub 搜索额度耗尽（剩余=0），用于短路整路采集，避免空耗请求。"""
+    pass
+
+
 def github_search(query, since_iso):
     url = "https://api.github.com/search/repositories"
     params = {"q": f"{query} created:>{since_iso}",
               "sort": "stars", "order": "desc", "per_page": 10}
+    _github_throttle()   # Search API 限额远低于 core API，请求间强制限速
     try:
-        r = requests.get(url, params=params, headers=GH_HEADERS, timeout=20)
-        if r.status_code == 403:
-            log("GitHub 限额/限流，跳过该查询")
+        r = _http_get(url, params=params, headers=GH_HEADERS, timeout=20, tries=2)
+        if r.status_code in (403, 429):
+            remain = r.headers.get("x-ratelimit-remaining", "?")
+            reset = r.headers.get("x-ratelimit-reset", "?")
+            retry_after = r.headers.get("retry-after")
+            # 剩余额度=0 -> 整点/整小时冷却，抛出短路异常，不再重试任何关键词
+            if str(remain) == "0":
+                raise GitHubRateLimited(f"剩余额度=0 reset={reset}")
+            if retry_after:
+                # 二级限流（secondary rate limit）：按其要求的秒数等待后再继续，不跳过该词
+                log("GitHub 二级限流(%s)，等待 %s 秒后重试: %s" % (r.status_code, retry_after, query))
+                time.sleep(float(retry_after))
+                r = _http_get(url, params=params, headers=GH_HEADERS, timeout=20, tries=1)
+                r.raise_for_status()
+                return r.json().get("items", [])
+            log("GitHub 单查询限流(%s)，跳过该词 | 剩余额度=%s" % (r.status_code, remain))
             return []
         r.raise_for_status()
         return r.json().get("items", [])
+    except GitHubRateLimited:
+        raise
     except Exception as e:
         log("GitHub 采集失败:", query, e)
         return []
@@ -114,23 +193,26 @@ def github_search(query, since_iso):
 
 def collect_github(kw, since_iso):
     items, seen_repo = [], set()
-    for (k, w) in flatten_kw(kw):
-        # GitHub 对纯中文仓库搜索命中低，仍保留以覆盖中文项目
-        for it in github_search(k, since_iso):
-            rid = it["html_url"]
-            if rid in seen_repo:
-                continue
-            seen_repo.add(rid)
-            items.append({
-                "source": "GitHub",
-                "title": it["full_name"],
-                "url": rid,
-                "desc": it.get("description") or "",
-                "score_meta": it.get("stargazers_count", 0),
-                "created_at": it.get("created_at"),
-                "updated_at": it.get("pushed_at") or it.get("updated_at"),
-                "kw_hit": k, "kw_weight": w,
-            })
+    try:
+        for (k, w) in flatten_kw(kw):
+            # GitHub 对纯中文仓库搜索命中低，仍保留以覆盖中文项目
+            for it in github_search(k, since_iso):
+                rid = it["html_url"]
+                if rid in seen_repo:
+                    continue
+                seen_repo.add(rid)
+                items.append({
+                    "source": "GitHub",
+                    "title": it["full_name"],
+                    "url": rid,
+                    "desc": it.get("description") or "",
+                    "score_meta": it.get("stargazers_count", 0),
+                    "created_at": it.get("created_at"),
+                    "updated_at": it.get("pushed_at") or it.get("updated_at"),
+                    "kw_hit": k, "kw_weight": w,
+                })
+    except GitHubRateLimited as e:
+        log("GitHub 搜索额度已耗尽，整路跳过（%s）。其余源不受影响。" % e)
     return items
 
 
@@ -142,8 +224,7 @@ def collect_hn(kw, since_ts):
         params = {"query": k, "tags": "story",
                   "numericFilters": f"created_at_i>{since_ts}", "hitsPerPage": 20}
         try:
-            r = requests.get(url, params=params, timeout=20)
-            r.raise_for_status()
+            r = _http_get(url, params=params, timeout=20, tries=2)
             for h in r.json().get("hits", []):
                 hid = h.get("objectID")
                 if not hid or hid in seen_id:
@@ -160,7 +241,7 @@ def collect_hn(kw, since_ts):
                     "kw_hit": k, "kw_weight": w,
                 })
         except Exception as e:
-            log("HN 采集失败:", k, e)
+            log("HN 采集失败（跳过该词，不重试）:", k, e)
     return items
 
 
@@ -177,9 +258,9 @@ def collect_rss(kw, since_ts):
         w = float(feed.get("weight", 1.0))
         kws = [k.lower() for k in feed.get("keywords", [])]
         try:
-            d = feedparser.parse(feed["url"])
+            d = _parse_feed(feed["url"], timeout=20, tries=2)
         except Exception as e:
-            log("RSS 解析失败:", src, e)
+            log("RSS 采集失败（已重试）:", src, e)
             continue
         for e in d.entries:
             url = e.get("link") or ""
@@ -236,46 +317,64 @@ def _rss_to_iso(s):
 # ---------- 采集：Reddit（公开 .json 搜索，免费无需 key） ----------
 def collect_reddit(kw, since_ts):
     items, seen_id = [], set()
+    failed = 0   # 整路失败计数，用于一次性汇总，避免逐词刷屏
     for sub in kw.get("reddit_subreddits", []):
         sname = sub.get("name", "reddit")
         w = float(sub.get("weight", 1.0))
         kws = [k.lower() for k in sub.get("keywords", [])]
         subreddit = sname.split("/")[-1]
-        for k in kws:
-            url = f"https://www.reddit.com/r/{subreddit}/search.json"
-            params = {"q": k, "restrict_sr": "1", "sort": "new",
-                      "t": "week", "limit": 15}
-            headers = {"User-Agent": "feishu-digest/1.0 (daily industry digest)"}
+        # 每个板块只发 1 次请求：用 OR 拼接所有关键词一次搜完（减少请求数、避免刷屏）
+        query = " OR ".join(kws) if kws else "cad"
+        params = {"q": query, "restrict_sr": "1", "sort": "new",
+                  "t": "week", "limit": 25}
+        headers = {"User-Agent": "feishu-digest/1.0 (daily industry digest)"}
+        # 主域名限流时回退 old.reddit.com（仍只试一次，不无限重试）
+        hosts = ["www.reddit.com", "old.reddit.com"]
+        r = None
+        for host in hosts:
             try:
-                r = requests.get(url, params=params, headers=headers, timeout=20)
-                if r.status_code == 429:
-                    log("Reddit 限流，跳过", sname)
+                r = _http_get(f"https://{host}/r/{subreddit}/search.json",
+                              params=params, headers=headers, timeout=20, tries=2)
+                if r.status_code != 429:
                     break
-                r.raise_for_status()
-                data = r.json().get("data", {}).get("children", [])
-            except Exception as e:
-                log("Reddit 采集失败:", sname, k, e)
+                log("Reddit 限流(429) %s，尝试回退域名" % host)
+            except Exception:
+                r = None
+        if r is None or r.status_code == 429:
+            log("Reddit 限流/失败，跳过 %s（不重试）" % sname)
+            failed += 1
+            continue
+        try:
+            data = r.json().get("data", {}).get("children", [])
+        except Exception as e:
+            log("Reddit 响应解析失败（跳过 %s）: %s" % (sname, e))
+            failed += 1
+            continue
+        for c in data:
+            d = c.get("data", {})
+            rid = d.get("id")
+            if not rid or rid in seen_id:
                 continue
-            for c in data:
-                d = c.get("data", {})
-                rid = d.get("id")
-                if not rid or rid in seen_id:
-                    continue
-                created = d.get("created_utc", 0)
-                if created and created < since_ts:
-                    continue
-                seen_id.add(rid)
-                items.append({
-                    "source": f"Reddit·{sname}",
-                    "title": d.get("title", ""),
-                    "url": f"https://www.reddit.com{d.get('permalink', '')}",
-                    "desc": (d.get("selftext", "") or "")[:300],
-                    "score_meta": d.get("score", 0) or d.get("ups", 0) or 0,
-                    "created_at": datetime.datetime.fromtimestamp(
-                        created, datetime.timezone.utc).isoformat() if created else None,
-                    "updated_at": None,
-                    "kw_hit": k, "kw_weight": w,
-                })
+            created = d.get("created_utc", 0)
+            if created and created < since_ts:
+                continue
+            # 记录第一个命中的关键词（用于卡片展示）
+            title_blob = (d.get("title", "") + " " + d.get("selftext", "")).lower()
+            hit = next((k for k in kws if k in title_blob), kws[0] if kws else "")
+            seen_id.add(rid)
+            items.append({
+                "source": f"Reddit·{sname}",
+                "title": d.get("title", ""),
+                "url": f"https://www.reddit.com{d.get('permalink', '')}",
+                "desc": (d.get("selftext", "") or "")[:300],
+                "score_meta": d.get("score", 0) or d.get("ups", 0) or 0,
+                "created_at": datetime.datetime.fromtimestamp(
+                    created, datetime.timezone.utc).isoformat() if created else None,
+                "updated_at": None,
+                "kw_hit": hit, "kw_weight": w,
+            })
+    if failed:
+        log("Reddit 共有 %d 个板块采集失败/跳过，已忽略（不重试）" % failed)
     return items
 
 
@@ -292,12 +391,10 @@ def collect_arxiv(kw, since_iso):
                   "sortBy": "submittedDate", "sortOrder": "descending",
                   "max_results": 50}
         try:
-            r = requests.get(base, params=params, timeout=25)
-            r.raise_for_status()
-            import feedparser
-            d = feedparser.parse(r.text)
+            r = _http_get(base, params=params, timeout=25, tries=2)
+            d = _parse_feed(r.text, timeout=25, tries=2)
         except Exception as e:
-            log("arXiv 采集失败:", cname, e)
+            log("arXiv 采集失败（跳过该分类）:", cname, e)
             continue
         for e in d.entries:
             url = e.get("link") or ""
@@ -410,19 +507,85 @@ def llm_summary(title, desc):
         return ""
 
 
-# ---------- 去重 ----------
-def load_seen():
-    if SEEN_FILE.exists():
-        try:
-            return set(json.loads(SEEN_FILE.read_text(encoding="utf-8")))
-        except Exception:
-            return set()
-    return set()
+def build_topics_desc(kw):
+    """把 digest_keywords.json 里的 topics/deprioritize 拼成 LLM 精筛用的主题描述，避免与关键词表脱钩。"""
+    lines = []
+    for i, t in enumerate(kw.get("topics", []), 1):
+        name = t.get("name", f"主题{i}")
+        sample = t.get("keywords", [])[:6] + t.get("brands", [])[:4]
+        lines.append(f"{i}. {name}（如：{ '/'.join(sample) }）" if sample else f"{i}. {name}")
+    topics_desc = "只关注以下主题，其它都不算相关：\n" + "\n".join(lines) + "；\n"
+    deprioritize = kw.get("deprioritize", [])
+    if deprioritize:
+        topics_desc += "以下情况即使命中关键词也判为不相关：" + "、".join(deprioritize) + "。\n"
+    return topics_desc
+
+
+def llm_relevant(it, topics_desc):
+    """
+    召回后的 LLM 语义精筛：判断条目是否真与 digest_keywords.json 里配置的主题相关。
+    无 LLM_API_KEY 时保守返回 True（不过滤，避免空跑失败）。
+    """
+    if not LLM_API_KEY:
+        return True, ""
+    prompt = (
+        "你是行业资讯筛选助手。" + topics_desc +
+        "请判断下面这条资讯是否真正与以上主题相关；标题/摘要里偶然出现关键词但实质无关的，必须判为“不相关”。\n"
+        f"标题：{it['title']}\n"
+        f"摘要：{(it.get('desc') or '')[:300]}\n"
+        "只回答一行格式：相关|一句理由 或 不相关|一句理由。理由≤15字。"
+    )
+    try:
+        r = requests.post(
+            f"{LLM_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {LLM_API_KEY}",
+                     "Content-Type": "application/json"},
+            json={"model": LLM_MODEL,
+                  "messages": [{"role": "user", "content": prompt}],
+                  "temperature": 0.0, "max_tokens": 80},
+            timeout=20,
+        )
+        r.raise_for_status()
+        ans = r.json()["choices"][0]["message"]["content"].strip()
+        rel = ans.startswith("相关")
+        reason = ans.split("|", 1)[1].strip() if "|" in ans else ""
+        return rel, reason
+    except Exception as e:
+        log("LLM 相关性判断失败，保守保留:", e)
+        return True, ""
+
+
+# ---------- 去重（保留最近 SEEN_RETENTION_DAYS 天的推送记录，过期自动清理） ----------
+def load_seen(now_ts):
+    """返回 {url_norm: 推送日期(YYYY-MM-DD)}，加载时顺带丢弃超过保留期的旧记录。"""
+    if not SEEN_FILE.exists():
+        return {}
+    try:
+        raw = json.loads(SEEN_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if isinstance(raw, list):
+        # 兼容旧格式（纯 URL 列表，无日期）：视为今天推送，后续按新格式过期
+        today = datetime.datetime.fromtimestamp(now_ts, datetime.timezone.utc).date().isoformat()
+        raw = {u: today for u in raw}
+    cutoff = now_ts - SEEN_RETENTION_DAYS * 86400.0
+    kept = {}
+    expired = 0
+    for url, d in raw.items():
+        ts = parse_ts(d) or now_ts
+        if ts >= cutoff:
+            kept[url] = d
+        else:
+            expired += 1
+    if expired:
+        log("去重记录清理：丢弃 %d 条超过 %d 天的旧记录" % (expired, SEEN_RETENTION_DAYS))
+    return kept
 
 
 def save_seen(seen):
-    SEEN_FILE.write_text(json.dumps(sorted(seen), ensure_ascii=False, indent=2),
+    SEEN_FILE.write_text(json.dumps(seen, ensure_ascii=False, indent=2, sort_keys=True),
                          encoding="utf-8")
+
 
 
 # ---------- 飞书签名校验（防 URL 泄露后被滥用） ----------
@@ -468,10 +631,19 @@ def build_card(items):
 
 
 def push_feishu(card):
+    # 脱敏打印 webhook（仅显示域名+路径前缀，不泄露 token）
+    hook_hint = ""
+    try:
+        p = urlsplit(FEISHU_WEBHOOK)
+        hook_hint = f"{p.scheme}://{p.netloc}{p.path[:20]}...（已隐藏）"
+    except Exception:
+        hook_hint = "（无法解析）"
     if not FEISHU_WEBHOOK:
         log("未配置 FEISHU_WEBHOOK，以打印模式运行（不推送）")
         print(json.dumps(card, ensure_ascii=False, indent=2))
         return False
+    log("准备推送飞书 -> %s" % hook_hint)
+    log("签名校验: %s" % ("已开启" if FEISHU_SECRET else "未开启（裸发）"))
     # 组装最终 payload；若配置了签名密钥则附加 timestamp + sign
     payload = dict(card)
     if FEISHU_SECRET:
@@ -479,16 +651,19 @@ def push_feishu(card):
         payload["timestamp"] = ts
         payload["sign"] = gen_feishu_sign(FEISHU_SECRET, ts)
     try:
+        log("发送 POST 请求 ... (timeout=20s)")
         r = requests.post(FEISHU_WEBHOOK, json=payload, timeout=20)
+        log("飞书 HTTP 状态码: %d" % r.status_code)
+        log("飞书响应体: %s" % r.text[:300])
         r.raise_for_status()
         data = r.json()
         if data.get("code", 0) != 0:
-            log("飞书返回错误:", data)
+            log("飞书返回业务错误 code=%s msg=%s" % (data.get("code"), data.get("msg")))
             return False
-        log("飞书推送成功")
+        log("飞书推送成功 ✅")
         return True
     except Exception as e:
-        log("飞书推送失败:", e)
+        log("飞书推送失败 ❌:", e)
         return False
 
 
@@ -505,27 +680,68 @@ def main():
 
     kw = load_keywords()
     flat_kw = flatten_kw(kw)
+    # === 调试诊断：确认环境变量是否进入进程（只打印长度，不泄露内容）===
+    log("环境诊断 | FEISHU_WEBHOOK 长度=%d | GITHUB_TOKEN 长度=%d | LLM_API_KEY 长度=%d | FEISHU_SECRET 长度=%d"
+        % (len(FEISHU_WEBHOOK), len(GITHUB_TOKEN), len(LLM_API_KEY), len(FEISHU_SECRET)))
+    if not GITHUB_TOKEN:
+        log("提示: GITHUB_TOKEN 未设置 -> GitHub 走匿名限额(60次/小时)，易 403；请在运行前 $env:GITHUB_TOKEN='xxx'")
+    else:
+        log("提示: GITHUB_TOKEN 已设置，Authorization 头已带上")
+    # =========================================================
     log("开始采集，回看 %d 天" % LOOKBACK_DAYS)
 
     items = []
-    items += collect_github(kw, since_iso)
-    items += collect_hn(kw, since_ts)
-    items += collect_rss(kw, since_ts)
-    items += collect_reddit(kw, since_ts)
-    items += collect_arxiv(kw, since_iso)
+    gh = collect_github(kw, since_iso)
+    hn = collect_hn(kw, since_ts)
+    rss = collect_rss(kw, since_ts)
+    rd = collect_reddit(kw, since_ts)
+    ax = collect_arxiv(kw, since_iso)
+    log("[采集] GitHub %d · HackerNews %d · RSS %d · Reddit %d · arXiv %d"
+        % (len(gh), len(hn), len(rss), len(rd), len(ax)))
+    items += gh + hn + rss + rd + ax
     for it in items:
         it["url_norm"] = normalize_url(it["url"])
     log("原始采集 %d 条" % len(items))
 
-    seen = load_seen()
+    seen = load_seen(now_ts)
     items = [it for it in items if it["url_norm"] not in seen]
-    log("去重后 %d 条" % len(items))
+    # 去重后按来源统计，便于核对各路实际入池情况
+    from collections import Counter
+    by_src = Counter(it["source"].split("·")[0] for it in items)
+    log("去重后 %d 条，按来源: %s" % (len(items),
+        " · ".join(f"{k}={v}" for k, v in by_src.items())))
 
     for it in items:
         it["_score"] = score_item(it, now_ts, flat_kw)
+    # 纯按综合权重（相关×权威×新鲜×热度）降序，不强制各平台均分
     items.sort(key=lambda x: x["_score"], reverse=True)
-    top = items[:TOP_N]
-    log("取 Top %d（按 相关/最新/权威 排序）" % TOP_N)
+    log("已按综合权重排序（相关×权威×新鲜×热度），本批最高 %.2f / 最低 %.2f"
+        % (items[0]["_score"] if items else 0, items[-1]["_score"] if items else 0))
+
+    # LLM 语义精筛：在高分候选中剔除"关键词误命中"的噪声
+    topics_desc = build_topics_desc(kw)
+    rel_pool = items[:max(TOP_N * 3, 15)]
+    filtered = []
+    n_drop = 0
+    for it in rel_pool:
+        rel, reason = llm_relevant(it, topics_desc)
+        it["_rel_reason"] = reason
+        if rel:
+            filtered.append(it)
+        else:
+            n_drop += 1
+            log("LLM 判定不相关，剔除: [%s] %s" % (reason, it["title"][:60]))
+    log("LLM 语义过滤：候选 %d → 保留 %d，剔除 %d（不相关关键词误召回）"
+        % (len(rel_pool), len(filtered), n_drop))
+    filtered.sort(key=lambda x: x["_score"], reverse=True)
+    top = filtered[:TOP_N]
+
+    filter_label = " + LLM 语义过滤" if LLM_API_KEY else ""
+    log("取 Top %d（按 相关/最新/权威 排序%s）" % (TOP_N, filter_label))
+    for i, it in enumerate(top, 1):
+        log("  #%d [%.2f] %s | %s | 命中「%s」%s"
+            % (i, it.get("_score", 0), it["source"], it["title"][:60], it["kw_hit"],
+               ("· " + it.get("_rel_reason")) if it.get("_rel_reason") else ""))
 
     for it in top:
         it["summary"] = llm_summary(it["title"], it.get("desc", "")) if LLM_API_KEY else ""
@@ -538,8 +754,9 @@ def main():
     ok = push_feishu(card)
     if ok:
         # 仅推送成功才标记为已推荐，避免推送失败当天丢条、次日可重试
+        today = datetime.datetime.fromtimestamp(now_ts, datetime.timezone.utc).date().isoformat()
         for it in top:
-            seen.add(it["url_norm"])
+            seen[it["url_norm"]] = today
         save_seen(seen)
     sys.exit(0 if ok else 1)
 

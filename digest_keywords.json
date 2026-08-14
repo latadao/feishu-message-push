@@ -4,21 +4,22 @@
       "name": "汽车增程器",
       "weight": 1.0,
       "keywords": [
-        "range extender", "EREV", "extended range", "Atkinson cycle",
-        "Wankel range extender", "auxiliary power unit",
+        "range extender", "EREV", "extended range", "extended-range EV",
+        "Atkinson cycle", "range-extender engine", "auxiliary power unit",
+        "series hybrid", "series-hybrid powertrain",
         "增程器", "增程式", "增程发动机", "增程器热效率",
-        "增程器NVH", "增程器控制策略", "大电池增程"
+        "增程器NVH", "增程器控制策略", "大电池增程", "增程技术"
       ],
-      "brands": ["理想", "问界", "深蓝", "零跑", "赛力斯", "小鹏鲲鹏", "东安动力"]
+      "brands": ["理想", "问界", "深蓝", "零跑", "赛力斯", "小鹏鲲鹏", "东安动力", "AITO", "李想"]
     },
     {
       "name": "text-to-CAD / AI 建模",
       "weight": 1.0,
       "keywords": [
         "text-to-CAD", "text to cad", "AI CAD", "LLM CAD", "CAD-LLM",
-        "generative CAD", "programmatic CAD", "sketch to CAD",
-        "B-rep generation", "CAD code generation", "参数化CAD自动化",
-        "文本生成CAD", "AI建模"
+        "generative CAD", "programmatic CAD", "sketch to CAD", "sketch-based CAD",
+        "B-rep generation", "BREP generation", "CAD code generation", "CAD generation",
+        "参数化CAD自动化", "文本生成CAD", "AI建模", "AI 生成CAD", "自然语言生成CAD"
       ]
     },
     {
@@ -26,17 +27,17 @@
       "weight": 0.8,
       "keywords": [
         "build123d", "CadQuery", "FreeCAD", "OpenSCAD", "SolveSpace",
-        "OpenCASCADE", "OCCT", "NURBS", "BREP", "STEP", "DFM",
-        "Python CAD", "parametric CAD"
+        "OpenCASCADE", "OCCT", "NURBS", "BREP", "B-rep", "STEP", "DFM",
+        "Python CAD", "parametric CAD", "参数化CAD", "CAD 自动化"
       ]
     }
   ],
   "track_projects": [
-    "zoo", "CADmium", "Text2CAD", "BrepGen", "CADGen",
-    "build123d", "CadQuery", "FreeCAD", "Hunyuan3D", "Tripo",
-    "Meshy", "nTopology", "DraftAid"
+    "zoo",
+    "CADmium", "Text2CAD", "BrepGen", "CADGen",
+    "build123d", "CadQuery", "FreeCAD", "nTopology", "DraftAid"
   ],
-  "deprioritize": ["纯视觉 text-to-3D 展示", "Meshy 类仅网格无 B-Rep"],
+  "deprioritize": ["纯视觉 text-to-3D 展示", "仅网格无 B-Rep 的 3D 生成", "游戏/电商用 text-to-3D"],
 
   "rss_feeds": [
     {
@@ -45,7 +46,7 @@
       "lang": "en",
       "weight": 1.0,
       "keywords": ["range extender", "EREV", "extended-range", "EREV SUV",
-                   "battery electric", "plug-in hybrid", "Li Auto", "Aito", "Seres"]
+                   "Li Auto", "Aito", "Seres", "series hybrid"]
     },
     {
       "name": "InsideEVs",
@@ -53,43 +54,43 @@
       "lang": "en",
       "weight": 1.0,
       "keywords": ["range extender", "extended range", "EREV", "series hybrid",
-                   "Li Auto", "Aito", "EPA range", "PHEV"]
+                   "Li Auto", "Aito", "EPA range", "EREV"]
     },
     {
       "name": "Electrek",
       "url": "https://electrek.co/feed/",
       "lang": "en",
-      "weight": 0.9,
-      "keywords": ["electric vehicle", "range extender", "EREV", "series hybrid", "EV"]
+      "weight": 0.8,
+      "keywords": ["range extender", "EREV", "series hybrid", "extended-range"]
     },
     {
       "name": "Engineering.com",
       "url": "https://www.engineering.com/feed/",
       "lang": "en",
       "weight": 0.9,
-      "keywords": ["CAD", "generative design", "parametric", "3D modeling",
-                   "NURBS", "B-rep", "digital twin", "DFM"]
+      "keywords": ["CAD", "generative design", "parametric CAD", "B-rep",
+                   "NURBS", "DFM", "OpenCASCADE", "CAD automation"]
     },
     {
       "name": "36Kr (36氪)",
       "url": "https://36kr.com/feed",
       "lang": "zh",
       "weight": 1.0,
-      "keywords": ["增程", "增程式", "增程器", "新能源汽车", "AI建模", "CAD", "工业设计软件"]
+      "keywords": ["增程", "增程式", "增程器", "AI建模", "CAD", "工业设计软件", "参数化设计"]
     },
     {
       "name": "Huxiu (虎嗅)",
       "url": "https://www.huxiu.com/rss/0.xml",
       "lang": "zh",
-      "weight": 0.9,
-      "keywords": ["增程", "新能源车", "汽车智能化", "工业设计", "CAD"]
+      "weight": 0.8,
+      "keywords": ["增程", "增程式", "CAD", "工业设计软件", "AI 建模"]
     },
     {
       "name": "Juejin (掘金·RSSHub)",
       "url": "https://rsshub.app/juejin/category/backend",
       "lang": "zh",
       "weight": 0.8,
-      "keywords": ["CAD", "参数化", "工业软件", "AI建模", "三维建模"]
+      "keywords": ["CAD", "参数化", "工业软件", "AI建模", "三维建模", "参数化CAD"]
     }
   ],
 
@@ -102,17 +103,12 @@
     {
       "name": "r/MechanicalEngineering",
       "weight": 0.9,
-      "keywords": ["CAD", "parametric", "generative design", "NURBS", "B-rep", "DFM", "OpenSCAD"]
+      "keywords": ["CAD", "parametric", "generative design", "NURBS", "B-rep", "DFM", "OpenSCAD", "OpenCASCADE"]
     },
     {
       "name": "r/cad",
       "weight": 1.0,
-      "keywords": ["text-to-CAD", "build123d", "CadQuery", "FreeCAD", "AI CAD", "parametric", "B-rep"]
-    },
-    {
-      "name": "r/3Dprinting",
-      "weight": 0.7,
-      "keywords": ["CAD", "parametric", "OpenSCAD", "FreeCAD", "generative"]
+      "keywords": ["text-to-CAD", "build123d", "CadQuery", "FreeCAD", "AI CAD", "parametric", "B-rep", "CAD-LLM"]
     }
   ],
 
@@ -121,20 +117,21 @@
       "name": "cs.CG (Computational Geometry)",
       "category": "cs.CG",
       "weight": 0.9,
-      "keywords": ["CAD", "B-rep", "BREP", "NURBS", "sketch", "parametric", "solid modeling", "geometric"]
+      "keywords": ["CAD", "B-rep", "BREP", "NURBS", "sketch", "parametric",
+                   "solid modeling", "geometric", "CAD model", "feature recognition"]
     },
     {
       "name": "cs.GR (Graphics)",
       "category": "cs.GR",
       "weight": 0.8,
-      "keywords": ["text-to-CAD", "text-to-3D", "CAD generation", "B-rep generation",
-                   "3D generation", "generative CAD", "mesh", "diffusion"]
+      "keywords": ["text-to-CAD", "CAD generation", "B-rep generation",
+                   "generative CAD", "sketch-based CAD", "CAD-LLM"]
     },
     {
       "name": "cs.AI / cs.LG",
       "category": "cs.AI",
       "weight": 0.7,
-      "keywords": ["LLM CAD", "CAD-LLM", "programmatic CAD", "CAD code generation"]
+      "keywords": ["LLM CAD", "CAD-LLM", "programmatic CAD", "CAD code generation", "language model CAD"]
     }
   ]
 }

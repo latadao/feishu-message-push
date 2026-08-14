@@ -2,8 +2,11 @@ name: 行业资讯每日摘报
 
 on:
   schedule:
-    - cron: '0 1 * * *'        # UTC 01:00 = 北京 09:00（GitHub cron 最小精度 5 分钟，可能延迟最多 15 分钟）
+    - cron: '0 1 * * *'        # UTC 00:00 = 北京 09:00（GitHub cron 最小精度 5 分钟，可能延迟最多 15 分钟）
   workflow_dispatch:           # 允许在 Actions 页面手动触发，用于测试
+
+permissions:
+  contents: write             # 需要把 seen.json 提交回仓库
 
 jobs:
   digest:
@@ -20,13 +23,6 @@ jobs:
       - name: 安装依赖
         run: pip install -r requirements.txt
 
-      - name: 恢复去重记录
-        uses: actions/download-artifact@v4
-        with:
-          name: seen-json
-          path: .
-        continue-on-error: true   # 首次运行无 artifact，忽略
-
       - name: 运行摘报
         env:
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
@@ -36,12 +32,14 @@ jobs:
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
           DIGEST_TOP_N: '5'
           LOOKBACK_DAYS: '1'
+          SEEN_RETENTION_DAYS: '5'
         run: python digest.py
 
-      - name: 保存去重记录
+      - name: 提交去重记录（seen.json）
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: seen-json
-          path: seen.json
-          if-no-files-found: warn
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add seen.json
+          git diff --cached --quiet && echo "无变化，跳过提交" || git commit -m "chore: 更新去重记录 [skip ci]"
+          git push
