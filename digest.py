@@ -12,8 +12,9 @@
 
 所有密钥走环境变量（GitHub Secrets / 本地 .env）：
     FEISHU_WEBHOOK  飞书群机器人 webhook 地址（必填，否则仅打印不推送）
-    GITHUB_TOKEN    可选，提升 GitHub 核心 API 限额（60 -> 5000 次/小时）；
-                    Search API 限额独立且更严（未认证 10 次/分钟，认证 30 次/分钟），已按此值强制限速
+    GITHUB_TOKEN    可选，Actions 自动注入；Search API 限额独立且更严（未认证 10 次/分钟，认证 30 次/分钟），已按此值强制限速
+    GH_PAT          可选，个人 PAT，专用于 GitHub Search API：专属配额+受信IP，规避 Actions 共享IP的二级限流（见下）
+                    Search API 优先用 GH_PAT，未设则回退 GITHUB_TOKEN
     LLM_API_KEY     可选，配置后用 LLM 生成摘要 + 语义精筛
     LLM_BASE_URL    可选，OpenAI 兼容接口，默认智谱 glm
     LLM_MODEL       可选，默认 glm-4.7-flash
@@ -49,6 +50,8 @@ SEEN_FILE = HERE / "seen.json"
 FEISHU_SECRET = os.environ.get("FEISHU_SECRET", "")   # 飞书机器人签名校验密钥（建议开启）
 FEISHU_WEBHOOK = os.environ.get("FEISHU_WEBHOOK", "")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+GH_PAT = os.environ.get("GH_PAT", "")            # 个人 PAT，专用于 GitHub Search API（提额+避 Actions 共享IP二级限流）
+SEARCH_TOKEN = GH_PAT or GITHUB_TOKEN            # Search API 优先用 GH_PAT，未设则回退 GITHUB_TOKEN
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL") or "https://open.bigmodel.cn/api/paas/v4"
@@ -58,12 +61,13 @@ LOOKBACK_DAYS = int(os.environ.get("LOOKBACK_DAYS", "1"))
 SEEN_RETENTION_DAYS = int(os.environ.get("SEEN_RETENTION_DAYS", "5"))  # 已推送记录保留天数，过期自动清理
 
 GH_HEADERS = {"Accept": "application/vnd.github+json"}
-if GITHUB_TOKEN:
-    GH_HEADERS["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+if SEARCH_TOKEN:
+    GH_HEADERS["Authorization"] = f"Bearer {SEARCH_TOKEN}"
 
 # GitHub Search API 限额远低于 core API：未认证 10 次/分钟，认证 30 次/分钟
 # （核心 API 的 60/5000 次/小时不适用于 /search/*），按此设置查询间隔，避免连续 70+ 次关键词查询触发限流
-GITHUB_SEARCH_INTERVAL = float(os.environ.get("GITHUB_SEARCH_INTERVAL", "2.2" if GITHUB_TOKEN else "6.2"))
+# 有 Search 令牌时默认 3.0s（比原 2.2 略大，缓解二级限流）；无令牌走匿名 6.2s
+GITHUB_SEARCH_INTERVAL = float(os.environ.get("GITHUB_SEARCH_INTERVAL", "3.0" if SEARCH_TOKEN else "6.2"))
 _last_gh_search_ts = [0.0]
 
 
@@ -681,12 +685,14 @@ def main():
     kw = load_keywords()
     flat_kw = flatten_kw(kw)
     # === 调试诊断：确认环境变量是否进入进程（只打印长度，不泄露内容）===
-    log("环境诊断 | FEISHU_WEBHOOK 长度=%d | GITHUB_TOKEN 长度=%d | LLM_API_KEY 长度=%d | FEISHU_SECRET 长度=%d"
-        % (len(FEISHU_WEBHOOK), len(GITHUB_TOKEN), len(LLM_API_KEY), len(FEISHU_SECRET)))
-    if not GITHUB_TOKEN:
-        log("提示: GITHUB_TOKEN 未设置 -> GitHub 走匿名限额(60次/小时)，易 403；请在运行前 $env:GITHUB_TOKEN='xxx'")
+    log("环境诊断 | FEISHU_WEBHOOK 长度=%d | GITHUB_TOKEN 长度=%d | GH_PAT 长度=%d | LLM_API_KEY 长度=%d | FEISHU_SECRET 长度=%d"
+        % (len(FEISHU_WEBHOOK), len(GITHUB_TOKEN), len(GH_PAT), len(LLM_API_KEY), len(FEISHU_SECRET)))
+    if SEARCH_TOKEN != GITHUB_TOKEN:
+        log("提示: Search API 使用 GH_PAT（个人 PAT，提额+避二级限流），Authorization 头已带上")
+    elif GITHUB_TOKEN:
+        log("提示: GITHUB_TOKEN 已设置，Search 用 GITHUB_TOKEN（共享IP易被二级限流）；可加 GH_PAT Secret 规避")
     else:
-        log("提示: GITHUB_TOKEN 已设置，Authorization 头已带上")
+        log("提示: GITHUB_TOKEN 未设置 -> GitHub 走匿名限额(60次/小时)，易 403；请在运行前 $env:GITHUB_TOKEN='xxx'")
     # =========================================================
     log("开始采集，回看 %d 天" % LOOKBACK_DAYS)
 
