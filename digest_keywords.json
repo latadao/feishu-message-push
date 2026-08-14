@@ -13,22 +13,17 @@
       "brands": ["理想", "问界", "深蓝", "零跑", "赛力斯", "小鹏鲲鹏", "东安动力", "AITO", "李想"]
     },
     {
-      "name": "text-to-CAD / AI 建模",
+      "name": "CAD 与 AI 技术",
       "weight": 1.0,
       "keywords": [
         "text-to-CAD", "text to cad", "AI CAD", "LLM CAD", "CAD-LLM",
         "generative CAD", "programmatic CAD", "sketch to CAD", "sketch-based CAD",
         "B-rep generation", "BREP generation", "CAD code generation", "CAD generation",
-        "参数化CAD自动化", "文本生成CAD", "AI建模", "AI 生成CAD", "自然语言生成CAD"
-      ]
-    },
-    {
-      "name": "CAD 自动化与工程软件",
-      "weight": 0.8,
-      "keywords": [
+        "参数化CAD自动化", "文本生成CAD", "AI建模", "AI 生成CAD", "自然语言生成CAD",
         "build123d", "CadQuery", "FreeCAD", "OpenSCAD", "SolveSpace",
         "OpenCASCADE", "OCCT", "NURBS", "BREP", "B-rep", "STEP", "DFM",
-        "Python CAD", "parametric CAD", "参数化CAD", "CAD 自动化"
+        "Python CAD", "parametric CAD", "参数化CAD", "CAD 自动化",
+        "generative design", "computational design", "Onshape", "CAD automation"
       ]
     }
   ],
@@ -91,7 +86,15 @@
       "lang": "en",
       "weight": 0.9,
       "keywords": ["CAD", "generative design", "parametric CAD", "B-rep",
-                   "NURBS", "3D printing", "additive manufacturing"]
+                   "NURBS", "3D printing", "additive manufacturing", "AI"]
+    },
+    {
+      "name": "DEVELOP3D",
+      "url": "https://www.develop3d.com/feed/",
+      "lang": "en",
+      "weight": 1.0,
+      "keywords": ["CAD", "generative design", "computational design",
+                   "simulation", "Onshape", "NURBS", "B-rep", "AI", "CAD automation"]
     },
     {
       "name": "Hugging Face Blog",
@@ -100,13 +103,6 @@
       "weight": 0.9,
       "keywords": ["text-to-CAD", "CAD-LLM", "LLM CAD", "generative CAD",
                    "B-rep generation", "AI CAD", "CAD generation"]
-    },
-    {
-      "name": "The Gradient",
-      "url": "https://thegradient.pub/rss/",
-      "lang": "en",
-      "weight": 0.8,
-      "keywords": ["LLM CAD", "CAD-LLM", "text-to-CAD", "generative AI", "machine learning"]
     },
     {
       "name": "量子位 (QbitAI)",

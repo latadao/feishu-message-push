@@ -6,3 +6,4 @@ run.log
 *.log
 .env
 seen.json
+verify_local/

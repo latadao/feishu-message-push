@@ -51,8 +51,8 @@ FEISHU_WEBHOOK = os.environ.get("FEISHU_WEBHOOK", "")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 
-LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
-LLM_MODEL = os.environ.get("LLM_MODEL", "glm-4.7-flash")
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL") or "https://open.bigmodel.cn/api/paas/v4"
+LLM_MODEL = os.environ.get("LLM_MODEL") or "glm-4.7-flash"
 TOP_N = int(os.environ.get("DIGEST_TOP_N", "5"))
 LOOKBACK_DAYS = int(os.environ.get("LOOKBACK_DAYS", "1"))
 SEEN_RETENTION_DAYS = int(os.environ.get("SEEN_RETENTION_DAYS", "5"))  # 已推送记录保留天数，过期自动清理
