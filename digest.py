@@ -56,6 +56,7 @@ LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL") or "https://open.bigmodel.cn/api/paas/v4"
 LLM_MODEL = os.environ.get("LLM_MODEL") or "glm-4.7-flash"
+LLM_CALL_INTERVAL = float(os.environ.get("LLM_CALL_INTERVAL", "1.5"))  # 相邻两次 LLM 调用最小间隔(秒)，缓解免费模型 RPM 限流
 TOP_N = int(os.environ.get("DIGEST_TOP_N", "5"))
 LOOKBACK_DAYS = int(os.environ.get("LOOKBACK_DAYS", "1"))
 SEEN_RETENTION_DAYS = int(os.environ.get("SEEN_RETENTION_DAYS", "5"))  # 已推送记录保留天数，过期自动清理
@@ -487,6 +488,38 @@ def score_item(it, now_ts, flat_kw):
 
 
 # ---------- 摘要（可选 LLM） ----------
+def _llm_post(prompt, max_tokens=80, temperature=0.0, tries=4):
+    """统一 LLM 调用：自动对 429(Too Many Requests)做指数退避重试（尊重 retry-after 头），返回文本。"""
+    last = None
+    for i in range(tries):
+        try:
+            r = requests.post(
+                f"{LLM_BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {LLM_API_KEY}",
+                         "Content-Type": "application/json"},
+                json={"model": LLM_MODEL,
+                      "messages": [{"role": "user", "content": prompt}],
+                      "temperature": temperature, "max_tokens": max_tokens},
+                timeout=30,
+            )
+            if r.status_code == 429:
+                ra = r.headers.get("retry-after")
+                wait = float(ra) if ra else (2.0 ** i)   # 1,2,4,8s 指数退避
+                log("LLM 429 限流，等待 %ss 后重试(%d/%d)" % (wait, i + 1, tries))
+                time.sleep(wait)
+                last = r
+                continue
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]["content"].strip()
+        except Exception as e:
+            last = e
+            if i < tries - 1:
+                time.sleep(2.0 ** i)
+    if isinstance(last, Exception):
+        raise last
+    raise RuntimeError("LLM 调用失败")
+
+
 def llm_summary(title, desc):
     if not LLM_API_KEY:
         return ""
@@ -501,17 +534,7 @@ def llm_summary(title, desc):
         f"标题：{title}\n描述：{desc}"
     )
     try:
-        r = requests.post(
-            f"{LLM_BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {LLM_API_KEY}",
-                     "Content-Type": "application/json"},
-            json={"model": LLM_MODEL,
-                  "messages": [{"role": "user", "content": prompt}],
-                  "temperature": 0.3, "max_tokens": 240},
-            timeout=30,
-        )
-        r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"].strip()
+        return _llm_post(prompt, max_tokens=240, temperature=0.3)
     except Exception as e:
         log("LLM 摘要失败:", e)
         return ""
@@ -531,38 +554,39 @@ def build_topics_desc(kw):
     return topics_desc
 
 
-def llm_relevant(it, topics_desc):
+def llm_relevant_batch(items, topics_desc, batch_size=15):
     """
-    召回后的 LLM 语义精筛：判断条目是否真与 digest_keywords.json 里配置的主题相关。
-    无 LLM_API_KEY 时保守返回 True（不过滤，避免空跑失败）。
+    批量语义精筛：一次请求判断一批条目（≤batch_size，避免超上下文），返回 {idx:(rel,reason)}。
+    无 LLM_API_KEY 时整批保守返回 True（不过滤）。失败则本批保守保留，避免空跑丢条。
     """
     if not LLM_API_KEY:
-        return True, ""
-    prompt = (
-        "你是行业资讯筛选助手。" + topics_desc +
-        "请判断下面这条资讯是否真正与以上主题相关；标题/摘要里偶然出现关键词但实质无关的，必须判为“不相关”。\n"
-        f"标题：{it['title']}\n"
-        f"摘要：{(it.get('desc') or '')[:300]}\n"
-        "只回答一行格式：相关|一句理由 或 不相关|一句理由。理由≤15字。"
-    )
-    try:
-        r = requests.post(
-            f"{LLM_BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {LLM_API_KEY}",
-                     "Content-Type": "application/json"},
-            json={"model": LLM_MODEL,
-                  "messages": [{"role": "user", "content": prompt}],
-                  "temperature": 0.0, "max_tokens": 80},
-            timeout=20,
+        return {i: (True, "") for i in range(len(items))}
+    out = {}
+    for start in range(0, len(items), batch_size):
+        chunk = items[start:start + batch_size]
+        lines = ["%d. 标题：%s\n   摘要：%s" % (j + 1, it["title"], (it.get("desc") or "")[:300])
+                 for j, it in enumerate(chunk)]
+        prompt = (
+            "你是行业资讯筛选助手。" + topics_desc +
+            "以下是若干资讯，请逐条判断是否与以上主题真正相关；标题/摘要里偶然出现关键词但实质无关的，必须判为“不相关”。\n"
+            + "\n".join(lines) +
+            "\n请严格按行返回，每行格式：序号|相关|一句理由(≤15字) 或 序号|不相关|一句理由(≤15字)。只输出这些行，不要编号、不要其他内容。"
         )
-        r.raise_for_status()
-        ans = r.json()["choices"][0]["message"]["content"].strip()
-        rel = ans.startswith("相关")
-        reason = ans.split("|", 1)[1].strip() if "|" in ans else ""
-        return rel, reason
-    except Exception as e:
-        log("LLM 相关性判断失败，保守保留:", e)
-        return True, ""
+        try:
+            ans = _llm_post(prompt, max_tokens=min(60 * len(chunk) + 40, 1200), temperature=0.0)
+            for line in ans.splitlines():
+                parts = line.strip().split("|", 2)
+                if len(parts) >= 2 and parts[0].strip().isdigit():
+                    j = int(parts[0].strip()) - 1
+                    if 0 <= j < len(chunk):
+                        rel = parts[1].strip().startswith("相关")
+                        reason = parts[2].strip() if len(parts) > 2 else ""
+                        out[start + j] = (rel, reason)
+        except Exception as e:
+            log("LLM 批量相关性判断失败，本批保守保留:", e)
+            for j in range(len(chunk)):
+                out[start + j] = (True, "")
+    return out
 
 
 # ---------- 去重（保留最近 SEEN_RETENTION_DAYS 天的推送记录，过期自动清理） ----------
@@ -737,12 +761,13 @@ def main():
     # LLM 语义精筛：在高分候选中剔除"关键词误命中"的噪声
     topics_desc = build_topics_desc(kw)
     rel_pool = items[:max(TOP_N * 3, 15)]
+    rel_results = llm_relevant_batch(rel_pool, topics_desc) if LLM_API_KEY else {}
     filtered = []
     n_drop = 0
-    for it in rel_pool:
-        rel, reason = llm_relevant(it, topics_desc)
-        it["_rel_reason"] = reason
+    for idx, it in enumerate(rel_pool):
+        rel, reason = rel_results.get(idx, (True, ""))
         if rel:
+            it["_rel_reason"] = reason
             filtered.append(it)
         else:
             n_drop += 1
@@ -761,6 +786,7 @@ def main():
 
     for it in top:
         it["summary"] = llm_summary(it["title"], it.get("desc", "")) if LLM_API_KEY else ""
+        time.sleep(LLM_CALL_INTERVAL)   # B：相邻 LLM 调用限频，缓解免费模型 RPM 限流
 
     if not top:
         log("无新条目，今日不推送")
