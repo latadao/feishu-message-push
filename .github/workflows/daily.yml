@@ -1,0 +1,47 @@
+name: 行业资讯每日摘报
+
+on:
+  schedule:
+    - cron: '0 1 * * *'        # UTC 01:00 = 北京 09:00（GitHub cron 最小精度 5 分钟，可能延迟最多 15 分钟）
+  workflow_dispatch:           # 允许在 Actions 页面手动触发，用于测试
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 恢复去重记录
+        uses: actions/download-artifact@v4
+        with:
+          name: seen-json
+          path: .
+        continue-on-error: true   # 首次运行无 artifact，忽略
+
+      - name: 运行摘报
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          DIGEST_TOP_N: '5'
+          LOOKBACK_DAYS: '1'
+        run: python digest.py
+
+      - name: 保存去重记录
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seen-json
+          path: seen.json
+          if-no-files-found: warn

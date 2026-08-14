@@ -1,0 +1,140 @@
+{
+  "topics": [
+    {
+      "name": "汽车增程器",
+      "weight": 1.0,
+      "keywords": [
+        "range extender", "EREV", "extended range", "Atkinson cycle",
+        "Wankel range extender", "auxiliary power unit",
+        "增程器", "增程式", "增程发动机", "增程器热效率",
+        "增程器NVH", "增程器控制策略", "大电池增程"
+      ],
+      "brands": ["理想", "问界", "深蓝", "零跑", "赛力斯", "小鹏鲲鹏", "东安动力"]
+    },
+    {
+      "name": "text-to-CAD / AI 建模",
+      "weight": 1.0,
+      "keywords": [
+        "text-to-CAD", "text to cad", "AI CAD", "LLM CAD", "CAD-LLM",
+        "generative CAD", "programmatic CAD", "sketch to CAD",
+        "B-rep generation", "CAD code generation", "参数化CAD自动化",
+        "文本生成CAD", "AI建模"
+      ]
+    },
+    {
+      "name": "CAD 自动化与工程软件",
+      "weight": 0.8,
+      "keywords": [
+        "build123d", "CadQuery", "FreeCAD", "OpenSCAD", "SolveSpace",
+        "OpenCASCADE", "OCCT", "NURBS", "BREP", "STEP", "DFM",
+        "Python CAD", "parametric CAD"
+      ]
+    }
+  ],
+  "track_projects": [
+    "zoo", "CADmium", "Text2CAD", "BrepGen", "CADGen",
+    "build123d", "CadQuery", "FreeCAD", "Hunyuan3D", "Tripo",
+    "Meshy", "nTopology", "DraftAid"
+  ],
+  "deprioritize": ["纯视觉 text-to-3D 展示", "Meshy 类仅网格无 B-Rep"],
+
+  "rss_feeds": [
+    {
+      "name": "CarNewsChina",
+      "url": "https://carnewschina.com/feed/",
+      "lang": "en",
+      "weight": 1.0,
+      "keywords": ["range extender", "EREV", "extended-range", "EREV SUV",
+                   "battery electric", "plug-in hybrid", "Li Auto", "Aito", "Seres"]
+    },
+    {
+      "name": "InsideEVs",
+      "url": "https://insideevs.com/rss/",
+      "lang": "en",
+      "weight": 1.0,
+      "keywords": ["range extender", "extended range", "EREV", "series hybrid",
+                   "Li Auto", "Aito", "EPA range", "PHEV"]
+    },
+    {
+      "name": "Electrek",
+      "url": "https://electrek.co/feed/",
+      "lang": "en",
+      "weight": 0.9,
+      "keywords": ["electric vehicle", "range extender", "EREV", "series hybrid", "EV"]
+    },
+    {
+      "name": "Engineering.com",
+      "url": "https://www.engineering.com/feed/",
+      "lang": "en",
+      "weight": 0.9,
+      "keywords": ["CAD", "generative design", "parametric", "3D modeling",
+                   "NURBS", "B-rep", "digital twin", "DFM"]
+    },
+    {
+      "name": "36Kr (36氪)",
+      "url": "https://36kr.com/feed",
+      "lang": "zh",
+      "weight": 1.0,
+      "keywords": ["增程", "增程式", "增程器", "新能源汽车", "AI建模", "CAD", "工业设计软件"]
+    },
+    {
+      "name": "Huxiu (虎嗅)",
+      "url": "https://www.huxiu.com/rss/0.xml",
+      "lang": "zh",
+      "weight": 0.9,
+      "keywords": ["增程", "新能源车", "汽车智能化", "工业设计", "CAD"]
+    },
+    {
+      "name": "Juejin (掘金·RSSHub)",
+      "url": "https://rsshub.app/juejin/category/backend",
+      "lang": "zh",
+      "weight": 0.8,
+      "keywords": ["CAD", "参数化", "工业软件", "AI建模", "三维建模"]
+    }
+  ],
+
+  "reddit_subreddits": [
+    {
+      "name": "r/electricvehicles",
+      "weight": 1.0,
+      "keywords": ["range extender", "extended range", "EREV", "series hybrid", "Li Auto", "Aito"]
+    },
+    {
+      "name": "r/MechanicalEngineering",
+      "weight": 0.9,
+      "keywords": ["CAD", "parametric", "generative design", "NURBS", "B-rep", "DFM", "OpenSCAD"]
+    },
+    {
+      "name": "r/cad",
+      "weight": 1.0,
+      "keywords": ["text-to-CAD", "build123d", "CadQuery", "FreeCAD", "AI CAD", "parametric", "B-rep"]
+    },
+    {
+      "name": "r/3Dprinting",
+      "weight": 0.7,
+      "keywords": ["CAD", "parametric", "OpenSCAD", "FreeCAD", "generative"]
+    }
+  ],
+
+  "arxiv_categories": [
+    {
+      "name": "cs.CG (Computational Geometry)",
+      "category": "cs.CG",
+      "weight": 0.9,
+      "keywords": ["CAD", "B-rep", "BREP", "NURBS", "sketch", "parametric", "solid modeling", "geometric"]
+    },
+    {
+      "name": "cs.GR (Graphics)",
+      "category": "cs.GR",
+      "weight": 0.8,
+      "keywords": ["text-to-CAD", "text-to-3D", "CAD generation", "B-rep generation",
+                   "3D generation", "generative CAD", "mesh", "diffusion"]
+    },
+    {
+      "name": "cs.AI / cs.LG",
+      "category": "cs.AI",
+      "weight": 0.7,
+      "keywords": ["LLM CAD", "CAD-LLM", "programmatic CAD", "CAD code generation"]
+    }
+  ]
+}

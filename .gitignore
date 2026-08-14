@@ -1,0 +1,8 @@
+seen.json
+__pycache__/
+*.pyc
+.venv/
+.idea/
+run.log
+*.log
+.env
