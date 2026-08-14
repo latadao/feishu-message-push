@@ -197,10 +197,15 @@ def github_search(query, since_iso):
 
 def collect_github(kw, since_iso):
     items, seen_repo = [], set()
+    flat = flatten_kw(kw)
+    total = len(flat)
+    log("GitHub 开始采集，共 %d 个关键词（间隔 %.1fs）" % (total, GITHUB_SEARCH_INTERVAL))
     try:
-        for (k, w) in flatten_kw(kw):
+        for idx, (k, w) in enumerate(flat, 1):
             # GitHub 对纯中文仓库搜索命中低，仍保留以覆盖中文项目
-            for it in github_search(k, since_iso):
+            hits = github_search(k, since_iso)
+            log("[GitHub] %d/%d 查 '%s' -> %d 条" % (idx, total, k, len(hits)))
+            for it in hits:
                 rid = it["html_url"]
                 if rid in seen_repo:
                     continue
@@ -217,6 +222,7 @@ def collect_github(kw, since_iso):
                 })
     except GitHubRateLimited as e:
         log("GitHub 搜索额度已耗尽，整路跳过（%s）。其余源不受影响。" % e)
+    log("GitHub 采集结束，累计 %d 条" % len(items))
     return items
 
 
@@ -698,9 +704,13 @@ def main():
 
     items = []
     gh = collect_github(kw, since_iso)
+    log("[采集] 开始 HackerNews ...")
     hn = collect_hn(kw, since_ts)
+    log("[采集] 开始 RSS ...")
     rss = collect_rss(kw, since_ts)
+    log("[采集] 开始 Reddit ...")
     rd = collect_reddit(kw, since_ts)
+    log("[采集] 开始 arXiv ...")
     ax = collect_arxiv(kw, since_iso)
     log("[采集] GitHub %d · HackerNews %d · RSS %d · Reddit %d · arXiv %d"
         % (len(gh), len(hn), len(rss), len(rd), len(ax)))
