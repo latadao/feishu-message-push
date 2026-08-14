@@ -50,7 +50,7 @@
     },
     {
       "name": "InsideEVs",
-      "url": "https://insideevs.com/rss/",
+      "url": "https://insideevs.com/feed/",
       "lang": "en",
       "weight": 1.0,
       "keywords": ["range extender", "extended range", "EREV", "series hybrid",
@@ -64,53 +64,60 @@
       "keywords": ["range extender", "EREV", "series hybrid", "extended-range"]
     },
     {
-      "name": "Engineering.com",
-      "url": "https://www.engineering.com/feed/",
+      "name": "CleanTechnica",
+      "url": "https://cleantechnica.com/feed/",
+      "lang": "en",
+      "weight": 0.8,
+      "keywords": ["range extender", "EREV", "series hybrid", "plug-in hybrid", "Li Auto"]
+    },
+    {
+      "name": "The Drive",
+      "url": "https://www.thedrive.com/feed",
+      "lang": "en",
+      "weight": 0.8,
+      "keywords": ["range extender", "EREV", "series hybrid", "Li Auto", "Aito", "extended-range"]
+    },
+    {
+      "name": "SolidSmack",
+      "url": "https://solidsmack.com/feed/",
+      "lang": "en",
+      "weight": 1.0,
+      "keywords": ["CAD", "generative design", "parametric CAD", "B-rep",
+                   "NURBS", "DFM", "OpenCASCADE", "CAD automation", "build123d"]
+    },
+    {
+      "name": "3D Printing Industry",
+      "url": "https://3dprintingindustry.com/feed/",
       "lang": "en",
       "weight": 0.9,
       "keywords": ["CAD", "generative design", "parametric CAD", "B-rep",
-                   "NURBS", "DFM", "OpenCASCADE", "CAD automation"]
+                   "NURBS", "3D printing", "additive manufacturing"]
     },
     {
-      "name": "36Kr (36氪)",
-      "url": "https://36kr.com/feed",
-      "lang": "zh",
-      "weight": 1.0,
-      "keywords": ["增程", "增程式", "增程器", "AI建模", "CAD", "工业设计软件", "参数化设计"]
+      "name": "Hugging Face Blog",
+      "url": "https://huggingface.co/blog/feed.xml",
+      "lang": "en",
+      "weight": 0.9,
+      "keywords": ["text-to-CAD", "CAD-LLM", "LLM CAD", "generative CAD",
+                   "B-rep generation", "AI CAD", "CAD generation"]
     },
     {
-      "name": "Huxiu (虎嗅)",
-      "url": "https://www.huxiu.com/rss/0.xml",
-      "lang": "zh",
+      "name": "The Gradient",
+      "url": "https://thegradient.pub/rss/",
+      "lang": "en",
       "weight": 0.8,
-      "keywords": ["增程", "增程式", "CAD", "工业设计软件", "AI 建模"]
+      "keywords": ["LLM CAD", "CAD-LLM", "text-to-CAD", "generative AI", "machine learning"]
     },
     {
-      "name": "Juejin (掘金·RSSHub)",
-      "url": "https://rsshub.app/juejin/category/backend",
+      "name": "量子位 (QbitAI)",
+      "url": "https://www.qbitai.com/feed",
       "lang": "zh",
-      "weight": 0.8,
-      "keywords": ["CAD", "参数化", "工业软件", "AI建模", "三维建模", "参数化CAD"]
+      "weight": 0.9,
+      "keywords": ["增程", "增程式", "增程器", "AI建模", "CAD", "文本生成CAD", "工业设计软件"]
     }
   ],
 
-  "reddit_subreddits": [
-    {
-      "name": "r/electricvehicles",
-      "weight": 1.0,
-      "keywords": ["range extender", "extended range", "EREV", "series hybrid", "Li Auto", "Aito"]
-    },
-    {
-      "name": "r/MechanicalEngineering",
-      "weight": 0.9,
-      "keywords": ["CAD", "parametric", "generative design", "NURBS", "B-rep", "DFM", "OpenSCAD", "OpenCASCADE"]
-    },
-    {
-      "name": "r/cad",
-      "weight": 1.0,
-      "keywords": ["text-to-CAD", "build123d", "CadQuery", "FreeCAD", "AI CAD", "parametric", "B-rep", "CAD-LLM"]
-    }
-  ],
+  "reddit_subreddits": [],
 
   "arxiv_categories": [
     {
