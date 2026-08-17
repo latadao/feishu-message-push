@@ -85,8 +85,7 @@
       "url": "https://3dprintingindustry.com/feed/",
       "lang": "en",
       "weight": 0.9,
-      "keywords": ["CAD", "generative design", "parametric CAD", "B-rep",
-                   "NURBS", "3D printing", "additive manufacturing", "AI"]
+      "keywords": ["CAD", "generative design", "parametric CAD", "B-rep", "NURBS"]
     },
     {
       "name": "DEVELOP3D",
@@ -94,7 +93,7 @@
       "lang": "en",
       "weight": 1.0,
       "keywords": ["CAD", "generative design", "computational design",
-                   "simulation", "Onshape", "NURBS", "B-rep", "AI", "CAD automation"]
+                   "Onshape", "NURBS", "B-rep", "CAD automation"]
     },
     {
       "name": "Hugging Face Blog",

@@ -18,7 +18,7 @@
     LLM_API_KEY     可选，配置后用 LLM 生成摘要 + 语义精筛
     LLM_BASE_URL    可选，OpenAI 兼容接口，默认智谱 glm
     LLM_MODEL       可选，默认 glm-4.7-flash
-    DIGEST_TOP_N    可选，每日条数，默认 5
+    DIGEST_TOP_N    可选，每日条数，默认 10
     LOOKBACK_DAYS   可选，回看最近几天，默认 1
     SEEN_RETENTION_DAYS  可选，去重记录保留天数，默认 5（超过则从 seen.json 清理，允许重新推送）
 
@@ -57,8 +57,9 @@ LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL") or "https://open.bigmodel.cn/api/paas/v4"
 LLM_MODEL = os.environ.get("LLM_MODEL") or "glm-4.7-flash"
 LLM_CALL_INTERVAL = float(os.environ.get("LLM_CALL_INTERVAL", "1.5"))  # 相邻两次 LLM 调用最小间隔(秒)，缓解免费模型 RPM 限流
-TOP_N = int(os.environ.get("DIGEST_TOP_N", "5"))
+TOP_N = int(os.environ.get("DIGEST_TOP_N", "10"))
 LOOKBACK_DAYS = int(os.environ.get("LOOKBACK_DAYS", "1"))
+INIT_LOOKBACK_DAYS = int(os.environ.get("INIT_LOOKBACK_DAYS", "90"))  # 首次运行（seen.json 不存在）回看天数，用于历史回填
 SEEN_RETENTION_DAYS = int(os.environ.get("SEEN_RETENTION_DAYS", "5"))  # 已推送记录保留天数，过期自动清理
 
 GH_HEADERS = {"Accept": "application/vnd.github+json"}
@@ -464,11 +465,13 @@ def source_authority(source):
     return 0.7
 
 def relevance_score(it, flat_kw):
-    """相关性 = 关键词权重 × (1 + 0.25×额外命中数)，命中越多越相关。"""
+    """相关性 = 关键词权重 × (1 + 0.25×额外命中数)；零命中返回 0（不相关，不让噪声占坑）。"""
     blob = (it.get("title", "") + " " + it.get("desc", "")).lower()
     hits = sum(1 for (k, _w) in flat_kw if k and k in blob)
+    if hits <= 0:
+        return 0.0
     w = float(it.get("kw_weight", 1.0))
-    return w if hits <= 0 else w * (1.0 + 0.25 * (hits - 1))
+    return w * (1.0 + 0.25 * (hits - 1))
 
 def normalize_url(u):
     """去重键：去 query/tracking 参数、去尾斜杠、小写 host，避免同源不同参数算两条。"""
@@ -554,13 +557,22 @@ def build_topics_desc(kw):
     return topics_desc
 
 
-def llm_relevant_batch(items, topics_desc, batch_size=15):
+def _hit_kw(it, flat_kw):
+    """该条目是否命中任一关键词；flat_kw 为空时退回采集时记录的 kw_hit。"""
+    if flat_kw:
+        blob = (it.get("title", "") + " " + it.get("desc", "")).lower()
+        return any(k and k in blob for (k, _w) in flat_kw)
+    return bool(it.get("kw_hit"))
+
+
+def llm_relevant_batch(items, topics_desc, batch_size=15, flat_kw=None):
     """
-    批量语义精筛：一次请求判断一批条目（≤batch_size，避免超上下文），返回 {idx:(rel,reason)}。
-    无 LLM_API_KEY 时整批保守返回 True（不过滤）。失败则本批保守保留，避免空跑丢条。
+    批量语义精筛：一次请求判断一批条目（≤batch_size），返回 {idx:(rel,reason)}。
+    - 无 LLM_API_KEY：按关键词兜底（命中才保留）
+    - 调用失败（如 429 限流）：本批降级按关键词兜底，而非整批放生
     """
     if not LLM_API_KEY:
-        return {i: (True, "") for i in range(len(items))}
+        return {i: (_hit_kw(items[i], flat_kw), "无LLM·关键词兜底") for i in range(len(items))}
     out = {}
     for start in range(0, len(items), batch_size):
         chunk = items[start:start + batch_size]
@@ -583,9 +595,9 @@ def llm_relevant_batch(items, topics_desc, batch_size=15):
                         reason = parts[2].strip() if len(parts) > 2 else ""
                         out[start + j] = (rel, reason)
         except Exception as e:
-            log("LLM 批量相关性判断失败，本批保守保留:", e)
+            log("LLM 批量相关性判断失败，本批降级按关键词兜底:", e)
             for j in range(len(chunk)):
-                out[start + j] = (True, "")
+                out[start + j] = (_hit_kw(chunk[j], flat_kw), "精筛失败·关键词兜底")
     return out
 
 
@@ -708,23 +720,17 @@ def main():
 
     now = datetime.datetime.now(datetime.timezone.utc)
     now_ts = now.timestamp()
-    since_dt = now - datetime.timedelta(days=LOOKBACK_DAYS)
+    is_first_run = not SEEN_FILE.exists()
+    effective_lookback = INIT_LOOKBACK_DAYS if is_first_run else LOOKBACK_DAYS
+    since_dt = now - datetime.timedelta(days=effective_lookback)
     since_iso = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     since_ts = int(since_dt.timestamp())
 
     kw = load_keywords()
     flat_kw = flatten_kw(kw)
-    # === 调试诊断：确认环境变量是否进入进程（只打印长度，不泄露内容）===
-    log("环境诊断 | FEISHU_WEBHOOK 长度=%d | GITHUB_TOKEN 长度=%d | GH_PAT 长度=%d | LLM_API_KEY 长度=%d | FEISHU_SECRET 长度=%d"
-        % (len(FEISHU_WEBHOOK), len(GITHUB_TOKEN), len(GH_PAT), len(LLM_API_KEY), len(FEISHU_SECRET)))
-    if SEARCH_TOKEN != GITHUB_TOKEN:
-        log("提示: Search API 使用 GH_PAT（个人 PAT，提额+避二级限流），Authorization 头已带上")
-    elif GITHUB_TOKEN:
-        log("提示: GITHUB_TOKEN 已设置，Search 用 GITHUB_TOKEN（共享IP易被二级限流）；可加 GH_PAT Secret 规避")
-    else:
-        log("提示: GITHUB_TOKEN 未设置 -> GitHub 走匿名限额(60次/小时)，易 403；请在运行前 $env:GITHUB_TOKEN='xxx'")
     # =========================================================
-    log("开始采集，回看 %d 天" % LOOKBACK_DAYS)
+    log("运行模式: %s | 回看 %d 天 | LLM=%s" % ("首次(历史回填)" if is_first_run else "日常", effective_lookback, "开" if LLM_API_KEY else "关"))
+    log("开始采集，回看 %d 天" % effective_lookback)
 
     items = []
     gh = collect_github(kw, since_iso)
@@ -761,7 +767,7 @@ def main():
     # LLM 语义精筛：在高分候选中剔除"关键词误命中"的噪声
     topics_desc = build_topics_desc(kw)
     rel_pool = items[:max(TOP_N * 3, 15)]
-    rel_results = llm_relevant_batch(rel_pool, topics_desc) if LLM_API_KEY else {}
+    rel_results = llm_relevant_batch(rel_pool, topics_desc, flat_kw=flat_kw)
     filtered = []
     n_drop = 0
     for idx, it in enumerate(rel_pool):
@@ -775,7 +781,11 @@ def main():
     log("LLM 语义过滤：候选 %d → 保留 %d，剔除 %d（不相关关键词误召回）"
         % (len(rel_pool), len(filtered), n_drop))
     filtered.sort(key=lambda x: x["_score"], reverse=True)
-    top = filtered[:TOP_N]
+    # 硬门槛：零命中且 LLM 未明确判相关的纯噪声（偶发误召回）不许进 top
+    hard = [it for it in filtered if it.get("kw_hit") or it.get("_rel_reason")]
+    if len(hard) != len(filtered):
+        log("硬门槛剔除 %d 条零命中且无 LLM 判据的噪声" % (len(filtered) - len(hard)))
+    top = hard[:TOP_N]
 
     filter_label = " + LLM 语义过滤" if LLM_API_KEY else ""
     log("取 Top %d（按 相关/最新/权威 排序%s）" % (TOP_N, filter_label))
@@ -793,7 +803,12 @@ def main():
         return
 
     card = build_card(top)
-    ok = push_feishu(card)
+    # ===== 本地验证：注释掉真实推送，改为打印卡片内容 =====
+    # ok = push_feishu(card)
+    print("====== 飞书卡片内容（本地打印，未真实发送）======")
+    print(json.dumps(card, ensure_ascii=False, indent=2))
+    ok = True   # 本地验证不标记已推送、不写 seen，便于反复调试
+    # =====================================================
     if ok:
         # 仅推送成功才标记为已推荐，避免推送失败当天丢条、次日可重试
         today = datetime.datetime.fromtimestamp(now_ts, datetime.timezone.utc).date().isoformat()
